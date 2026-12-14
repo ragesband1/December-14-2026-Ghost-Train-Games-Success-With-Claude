@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="tl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ghost Train Games</title>
+<meta name="claude:search" content="Two browser horror games: a ghost train diner cooking race with color-coded menu items, coins and growing customers, and a viral vlogger game where you point the mouse at a plot to set exact engagement in 3 seconds, each with 100 levels and saved high scores.">
+<style>
+:root{color-scheme:dark;--bg:#06060b;--panel:#12101a;--fg:#e9e4f2;--muted:#8d86a0;--red:#c81d3a;--gold:#e7b84a;--line:#2a2340}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+body{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+main{max-width:980px;margin:0 auto;padding:16px}
+h1{font-size:1.4rem;margin:8px 0;color:var(--gold)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button{background:#1d1830;color:var(--fg);border:1px solid #3a3256;border-radius:10px;padding:10px 14px;font-size:15px;cursor:pointer}
+button:hover{border-color:var(--red)}
+button.big{background:var(--red);border-color:var(--red);font-weight:600}
+input{background:#0d0b14;color:var(--fg);border:1px solid #3a3256;border-radius:8px;padding:8px 10px;font-size:15px}
+#stage{position:relative;width:100%;aspect-ratio:16/9;background:#000;border-radius:12px;overflow:hidden;border:1px solid var(--line)}
+canvas{width:100%;height:100%;display:block;touch-action:none}
+#modal{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.8);text-align:center;padding:20px}
+#modal.on{display:flex}
+#modal .box{max-width:460px}
+#modal p{color:#cfc8de}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;margin-top:12px}
+.muted{color:var(--muted);font-size:14px}
+table{width:100%;border-collapse:collapse;font-size:14px;margin:6px 0}
+td,th{padding:6px;border-bottom:1px solid var(--line);text-align:left}
+#ingr{margin-top:10px;display:none}
+#ingr button{font-weight:700;text-shadow:0 1px 2px #000;border:2px solid #000}
+</style>
+</head>
+<body>
+<main>
+  <h1>👻 Ghost Train Games</h1>
+  <div class="row">
+    <input id="name" placeholder="Pangalan mo" maxlength="16">
+    <button id="mDiner" class="big">🍜 Ghost Train Diner</button>
+    <button id="mViral" class="big">📱 Viral Vlogger</button>
+    <button id="mAudio">🔊 I-on ang tunog</button>
+  </div>
+  <p class="muted">Pindutin muna ang "I-on ang tunog" bago magsimula. Naka-save ang high scores sa browser na ito.</p>
+  <div id="stage">
+    <canvas id="cv" width="960" height="540"></canvas>
+    <div id="modal"><div class="box"><h2 id="mt"></h2><p id="mp"></p><button id="mb" class="big"></button></div></div>
+  </div>
+  <div id="ingr" class="row"></div>
+  <div class="panel"><b>Hall of Fame</b><div id="hof" class="muted"></div></div>
+</main>
+<script>
+const cv=document.getElementById('cv'), cx=cv.getContext('2d'), W=960, H=540;
+const $=id=>document.getElementById(id);
+const KEY='ghostTrainGames.v2';
+// Each ingredient has its own unique color, shown on its button AND on the order chips.
+const ALL=['Kanin','Itlog','Karne','Gulay','Sabaw','Isda','Tokwa','Bawang','Sili','Sibuyas','Patis','Asin'];
+const PRICE=[10,15,40,20,25,35,18,5,8,6,12,3];
+const COL=['#e74c3c','#3498db','#2ecc71','#f1c40f','#9b59b6','#e67e22','#1abc9c','#ff69b4','#ffffff','#8b5a2b','#00e5ff','#bfff00'];
+// Each customer gets a unique body color, so you can tell them apart at a glance.
+const CUST=['#ff4d6d','#4d9fff','#58e08b','#ffd23f','#c77dff','#ff9f1c'];
+let mode=null, last=0, AC=null, DR=null;
+let D={run:false}, V={run:false};
+const fmt=n=>Math.floor(n).toLocaleString('en-US');
+
+/* ---------- AUDIO ---------- */
+function ac(){ if(!AC) AC=new (window.AudioContext||window.webkitAudioContext)(); return AC; }
+function tone(f,d,type,v,slide){ try{const a=ac(),o=a.createOscillator(),g=a.createGain(),t=a.currentTime;o.type=type||'sine';o.frequency.setValueAtTime(f,t);if(slide)o.frequency.linearRampToValueAtTime(f+slide,t+d);g.gain.setValueAtTime(v||.15,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(a.destination);o.start(t);o.stop(t+d);}catch(e){} }
+function noise(d,v){ try{const a=ac(),n=Math.floor(a.sampleRate*d),b=a.createBuffer(1,n,a.sampleRate),c=b.getChannelData(0);for(let i=0;i<n;i++)c[i]=(Math.random()*2-1)*(1-i/n);const s=a.createBufferSource(),g=a.createGain();g.gain.value=v||.3;s.buffer=b;s.connect(g).connect(a.destination);s.start();}catch(e){} }
+function drone(on,root){ try{
+  if(on&&!DR){const a=ac(),o=a.createOscillator(),o2=a.createOscillator(),g=a.createGain(),lp=a.createBiquadFilter();
+    o.type='sawtooth';o2.type='sine';o.frequency.value=root||40;o2.frequency.value=(root||40)*1.01;
+    lp.type='lowpass';lp.frequency.value=400;g.gain.value=.035;
+    o.connect(lp);o2.connect(lp);lp.connect(g).connect(a.destination);o.start();o2.start();DR={o,o2,g};}
+  else if(!on&&DR){DR.o.stop();DR.o2.stop();DR=null;}
+}catch(e){} }
+function say(t){ try{ if(!('speechSynthesis' in window)) return; speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(t); u.rate=.85; u.pitch=.4; speechSynthesis.speak(u);}catch(e){} }
+function stopAll(){ drone(false); try{speechSynthesis.cancel();}catch(e){} D.run=false; V.run=false; }
+
+/* ---------- STORAGE ---------- */
+function load(){ try{ const d=JSON.parse(localStorage.getItem(KEY)); return (d&&d.diner&&d.viral)?d:{diner:[],viral:[]}; }catch(e){ return {diner:[],viral:[]}; } }
+function esc(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function saveScore(game,level,done,coins){ try{
+  const d=load(); d[game].push({name:($('name').value.trim()||'Anonymous'),level,done,coins:coins??null,date:new Date().toLocaleString('en-PH')});
+  d[game].sort((a,b)=>b.level-a.level); d[game]=d[game].slice(0,30); localStorage.setItem(KEY,JSON.stringify(d));
+}catch(e){} showHof(); }
+function showHof(){
+  const d=load();
+  const tbl=g=>d[g].length?'<table><tr><th>Pangalan</th><th>Level</th><th>Coins</th><th>Status</th><th>Petsa</th></tr>'+d[g].slice(0,8).map(r=>`<tr><td>${esc(r.name)}</td><td>${r.level}</td><td>${r.coins==null?'—':r.coins}</td><td>${r.done?'👑 Natapos (100)':'☠️ Nahuli'}</td><td>${esc(r.date)}</td></tr>`).join('')+'</table>':'<div class="muted">Wala pa.</div>';
+  $('hof').innerHTML='<b>Ghost Train Diner</b>'+tbl('diner')+'<b>Viral Vlogger</b>'+tbl('viral');
+}
+function modal(t,p,b,cb){ $('mt').textContent=t; $('mp').textContent=p; $('mb').textContent=b; $('mb').onclick=()=>{$('modal').classList.remove('on'); cb&&cb();}; $('modal').classList.add('on'); }
+
+/* ---------- MENU ---------- */
+$('mAudio').onclick=()=>{ try{ac().resume();}catch(e){} tone(440,.2,'sine',.1); $('mAudio').textContent='🔊 Tunog: ON'; };
+$('mDiner').onclick=()=>startMode('diner');
+$('mViral').onclick=()=>startMode('viral');
+function startMode(m){
+  try{ac().resume();}catch(e){}
+  stopAll(); mode=m; $('modal').classList.remove('on');
+  if(m==='diner') dinerStart(1,0); else viralStart(1);
+}
+function buildControls(){
+  const c=$('ingr'); c.innerHTML='';
+  if(mode==='diner'){
+    c.style.display='flex';
+    for(let i=0;i<D.pool;i++){
+      const b=document.createElement('button');
+      b.style.background=COL[i]; b.style.color=(i===8||i===11)?'#000':'#fff';
+      b.textContent=(i<9?(i+1)+' · ':'')+ALL[i]+' ₵'+PRICE[i];
+      b.onclick=()=>dinerAdd(i); c.appendChild(b);
+    }
+    const b=document.createElement('button');b.textContent='Burahin ang dish';b.style.textShadow='none';b.onclick=()=>{D.dish=[];tone(200,.2,'sawtooth',.1);};c.appendChild(b);
+  } else {
+    c.style.display='none';
+  }
+}
+addEventListener('keydown',e=>{
+  if(mode==='diner'&&D.run&&e.key>='1'&&e.key<='9'&&(+e.key-1)<D.pool) dinerAdd(+e.key-1);
+});
+
+/* ============ GAME 1: GHOST TRAIN DINER ============ */
+function dinerStart(L,coins){
+  const pool=Math.min(5+Math.floor((L-1)/4),ALL.length);
+  const n=Math.min(2+Math.floor((L-1)/3),12);
+  const r=Math.min(2+Math.floor((L-1)/8),6);
+  D={run:true,L,t:5,pool,n,sel:-1,dish:[],done:0,coins:coins||0,cust:[],ghost:0,nextGhost:4+Math.random()*4,shake:0,hb:-1,popup:null};
+  for(let i=0;i<n;i++){
+    const rec=[]; for(let k=0;k<r;k++) rec.push(Math.floor(Math.random()*pool));
+    D.cust.push({rec,served:false,color:CUST[i%CUST.length],total:rec.reduce((s,k)=>s+PRICE[k],0)});
+  }
+  drone(false); drone(true,36+Math.min(L,60)*.4);
+  say(L===1?'Maligayang pagdating sa huling tren.':'Level '+L+'. Dumarami ang customer.');
+  buildControls();
+}
+function dinerAdd(i){
+  if(!D.run) return;
+  if(D.sel<0){ tone(180,.15,'square',.08); say('Pumili muna ng customer.'); return; }
+  const c=D.cust[D.sel]; if(c.served||D.dish.length>=c.rec.length) return;
+  D.dish.push(i); tone(420+i*40,.08,'triangle',.12);
+  if(D.dish.length===c.rec.length){
+    const ok=[...D.dish].sort().join()===[...c.rec].sort().join();
+    if(ok){
+      c.served=true; D.done++; D.dish=[]; D.sel=-1; D.t+=1; D.coins+=c.total;
+      D.popup={text:'+'+c.total+' coins',col:'#4cd17a',t:1.2};
+      tone(660,.15,'sine',.15); setTimeout(()=>tone(880,.2,'sine',.12),120);
+    } else {
+      D.t-=1; D.coins-=c.total; D.dish=[];
+      D.popup={text:'-'+c.total+' coins',col:'#ff3050',t:1.2};
+      noise(.25,.25); tone(120,.3,'sawtooth',.2,-40); say('Mali! Bawas oras at coins.');
+    }
+  }
+}
+cv.addEventListener('pointerdown',e=>{
+  if(mode!=='diner'||!D.run) return;
+  const r=cv.getBoundingClientRect(), x=(e.clientX-r.left)*W/r.width, y=(e.clientY-r.top)*H/r.height;
+  D.cust.forEach((c,i)=>{ const px=(i+.5)*W/D.n; if(!c.served&&Math.abs(x-px)<Math.max(40,W/D.n/2-4)&&y>190&&y<430){ D.sel=i; D.dish=[]; tone(300,.05,'sine',.08); } });
+});
+function dinerUpdate(dt){
+  D.t-=dt; D.nextGhost-=dt;
+  if(D.popup){ D.popup.t-=dt; if(D.popup.t<=0) D.popup=null; }
+  if(D.nextGhost<=0){
+    D.nextGhost=4+Math.random()*5; D.ghost=1; D.shake=.6; noise(.7,.35); tone(90,.6,'sawtooth',.2,-50);
+    say(['Sino ang hindi nagbayad?','Tumakbo ka!','Ang tren ay hindi naghihintay.','May customer pa sa loob.'][Math.floor(Math.random()*4)]);
+  }
+  D.ghost=Math.max(0,D.ghost-dt*.8); D.shake=Math.max(0,D.shake-dt);
+  if(D.t<=3){ const s=Math.floor(D.t); if(s!==D.hb){ D.hb=s; tone(55,.15,'sine',.3); } }
+  if(D.done===D.n){
+    D.run=false; drone(false);
+    if(D.L>=100){ saveScore('diner',100,true,D.coins); modal('👑 Natapos mo ang 100 levels!','Coins: '+fmt(D.coins)+'. Naka-save na ang pangalan mo sa Hall of Fame.','Bagong laro',()=>startMode('diner')); }
+    else modal('Nakaligtas ka sa tren! Level '+D.L+' ✓','Coins: '+fmt(D.coins)+'. Mas marami at mas mahirap na ang susunod.','Susunod na level',()=>dinerStart(D.L+1,D.coins));
+    return;
+  }
+  if(D.t<=0){
+    D.t=0; D.run=false; drone(false);
+    saveScore('diner',D.L,false,D.coins);
+    modal('☠️ Naiwan ka sa restaurant','May customer na hindi nabigyan bago umalis ang tren. Ang kaluluwa mo ay dinala sa purgatoryo kasama ng mga hindi nagbayad.','Subukan ulit',()=>startMode('diner'));
+    noise(1.2,.5); say('Ang grim reaper ay naghihintay.');
+  }
+}
+function chip(x,y,i,size){ cx.fillStyle=COL[i]; cx.fillRect(x,y,size,size); cx.strokeStyle='#000'; cx.lineWidth=2; cx.strokeRect(x,y,size,size); }
+function dinerDraw(){
+  cx.save();
+  if(D.shake>0) cx.translate((Math.random()-.5)*D.shake*18,(Math.random()-.5)*D.shake*18);
+  const g=cx.createLinearGradient(0,0,0,H); g.addColorStop(0,'#0a0712'); g.addColorStop(1,'#1a0c12');
+  cx.fillStyle=g; cx.fillRect(-30,-30,W+60,H+60);
+  cx.fillStyle='#050408'; cx.fillRect(0,0,W,120);
+  for(let i=0;i<8;i++){ cx.fillStyle='#2a2030'; cx.fillRect(40+i*115,30,80,60); }
+  cx.fillStyle='#14101c'; cx.fillRect(0,400,W,140);
+  cx.strokeStyle='#2c2440'; cx.lineWidth=3;
+  for(let i=0;i<10;i++){ cx.beginPath(); cx.moveTo(i*100,540); cx.lineTo(W/2+(i-5)*30,400); cx.stroke(); }
+  const slot=W/D.n, bw=Math.min(76,slot-8);
+  D.cust.forEach((c,i)=>{
+    const x=(i+.5)*slot, sel=i===D.sel;
+    cx.globalAlpha=c.served?.35:1;
+    cx.fillStyle=sel?'#3a2a50':'#20182c'; cx.fillRect(x-bw/2,260,bw,140);
+    cx.fillStyle=c.color; cx.beginPath(); cx.arc(x,240,Math.min(30,bw/2+2),0,Math.PI*2); cx.fill();
+    if(sel){ cx.strokeStyle='#fff'; cx.lineWidth=3; cx.beginPath(); cx.arc(x,240,Math.min(34,bw/2+6),0,Math.PI*2); cx.stroke(); }
+    // order: colored chips matching the menu buttons
+    const cs=Math.min(18,(bw-8)/Math.max(1,c.rec.length));
+    const sx=x-(c.rec.length*cs)/2;
+    c.rec.forEach((k,j)=>chip(sx+j*cs,300,k,cs-2));
+    cx.textAlign='center'; cx.font=(D.n>6?'11':'13')+'px system-ui';
+    cx.fillStyle=c.served?'#4cd17a':'#e7b84a';
+    cx.fillText(c.served?'✓ Bayad':'₵'+c.total,x,330);
+    if(sel&&!c.served){
+      cx.fillStyle='#e9e4f2'; cx.fillText('Dish:',x,425);
+      D.dish.forEach((k,j)=>chip(x-(D.dish.length*22)/2+j*22,435,k,18));
+    }
+    cx.globalAlpha=1;
+  });
+  if(D.popup){ cx.globalAlpha=Math.min(1,D.popup.t); cx.fillStyle=D.popup.col; cx.font='bold 28px system-ui'; cx.textAlign='center'; cx.fillText(D.popup.text,W/2,200); cx.globalAlpha=1; }
+  if(D.ghost>0){
+    const gx=W/2+Math.sin(D.t*2)*200, gy=150;
+    cx.globalAlpha=D.ghost*.85; cx.fillStyle='#d8d4ea';
+    cx.beginPath(); cx.arc(gx,gy,60,Math.PI,0); cx.lineTo(gx+60,gy+160); cx.lineTo(gx-60,gy+160); cx.closePath(); cx.fill();
+    cx.fillStyle='#000'; cx.beginPath(); cx.ellipse(gx-22,gy-4,9,14,0,0,7); cx.fill(); cx.beginPath(); cx.ellipse(gx+22,gy-4,9,14,0,0,7); cx.fill();
+    cx.globalAlpha=1;
+  }
+  cx.textAlign='left'; cx.fillStyle='#e7b84a'; cx.font='bold 22px system-ui'; cx.fillText('Level '+D.L,20,40);
+  cx.fillStyle=D.coins<0?'#ff3050':'#e7b84a'; cx.fillText('₵ '+fmt(D.coins),160,40);
+  cx.textAlign='right'; cx.fillStyle=D.t<=3?'#ff3050':'#e9e4f2'; cx.fillText('🚂 '+Math.max(0,Math.ceil(D.t))+'s',W-20,40);
+  cx.fillStyle='#2a2340'; cx.fillRect(20,52,W-40,8); cx.fillStyle='#c81d3a'; cx.fillRect(20,52,(W-40)*Math.min(1,Math.max(0,D.t)/10),8);
+  cx.textAlign='left'; cx.fillStyle='#8d86a0'; cx.font='14px system-ui';
+  cx.fillText('Tama +1s at +coins   •   Mali -1s at -coins   •   Keys 1-9 o pindutin ang kulay',20,80);
+  cx.restore();
+}
+
+/* ============ GAME 2: VIRAL VLOGGER (point the mouse at the plot) ============ */
+// The mouse Y position on the plot IS the engagement value. Nothing moves on its own.
+// At 3 seconds the last value must be inside the green target band.
+const PX=120, PY=70, PW=420, PH=400;
+function viralTarget(L){ return 300000+6000*(L-1); }
+function viralTol(L,T){ return Math.max(1000, T*0.03*(1-(L-1)/120)); }
+function viralStart(L){
+  const T=viralTarget(L);
+  V={run:true,L,t:3,target:T,tol:viralTol(L,T),max:T*1.6,views:null,trace:[]};
+  drone(false); drone(true,30+Math.min(L,60)*.3);
+  say(L===1?'Ituro ang mouse sa plot para i-set ang views.':'Level '+L+'. Ituro ang tamang numero.');
+  buildControls();
+}
+function plotPos(e){ const r=cv.getBoundingClientRect(); return {x:(e.clientX-r.left)*W/r.width, y:(e.clientY-r.top)*H/r.height}; }
+function valueAt(y){ return V.max*(1-(y-PY)/PH); }
+function onPlot(e){
+  if(mode!=='viral'||!V.run) return;
+  const p=plotPos(e);
+  if(p.x>=PX&&p.x<=PX+PW&&p.y>=PY&&p.y<=PY+PH){ V.views=Math.max(0,Math.min(V.max,valueAt(p.y))); V.hover=true; }
+  else V.hover=false;
+}
+cv.addEventListener('pointermove',onPlot);
+cv.addEventListener('pointerdown',onPlot);
+function viralUpdate(dt){
+  V.t-=dt;
+  if(V.views!=null){ V.trace.push(V.views); if(V.trace.length>240) V.trace.shift(); }
+  if(V.t<=0){
+    V.t=0; V.run=false; drone(false);
+    if(V.views==null){
+      saveScore('viral',V.L,false);
+      modal('☠️ Walang tinuro sa plot','Hindi mo itinuro ang mouse sa plot. Sinundan ka ng multo.','Subukan ulit',()=>startMode('viral'));
+      return;
+    }
+    const final=Math.round(V.views), diff=Math.abs(final-V.target);
+    if(diff<=V.tol){
+      saveScore('viral',V.L,V.L>=100);
+      if(V.L>=100) modal('👑 Natapos mo ang 100 levels!','Tumama ka sa target hanggang dulo. Naka-save na ang pangalan mo.','Bagong laro',()=>startMode('viral'));
+      else modal('Sakto sa plot! Level '+V.L+' ✓','Ang susunod na target ay '+fmt(viralTarget(V.L+1))+' views sa loob ng 3 segundo.','Susunod na level',()=>viralStart(V.L+1));
+    } else {
+      saveScore('viral',V.L,false);
+      noise(1.5,.6); say('Hindi sakto. Ikaw na ang susunod.');
+      modal('☠️ Hindi sakto sa plot','Nasa '+fmt(final)+' ang tinuro mo pero ang target ay '+fmt(V.target)+' (±'+fmt(V.tol)+'). Sinundan ka ng multo.','Subukan ulit',()=>startMode('viral'));
+    }
+  }
+}
+function viralDraw(){
+  cx.save();
+  const bg=cx.createLinearGradient(0,0,0,H); bg.addColorStop(0,'#0d0508'); bg.addColorStop(1,'#1d0a10');
+  cx.fillStyle=bg; cx.fillRect(0,0,W,H);
+  const T=V.target, max=V.max, yOf=v=>PY+PH-(Math.min(Math.max(v,0),max)/max)*PH;
+  // plot background + grid
+  cx.fillStyle='#120c16'; cx.fillRect(PX,PY,PW,PH);
+  cx.strokeStyle='#2a2340'; cx.lineWidth=1;
+  for(let i=0;i<=8;i++){ const y=PY+PH*i/8; cx.beginPath(); cx.moveTo(PX,y); cx.lineTo(PX+PW,y); cx.stroke(); }
+  // target band
+  cx.fillStyle='rgba(76,209,122,.3)'; cx.fillRect(PX,yOf(T+V.tol),PW,yOf(T-V.tol)-yOf(T+V.tol));
+  cx.strokeStyle='#4cd17a'; cx.lineWidth=2; cx.beginPath(); cx.moveTo(PX,yOf(T)); cx.lineTo(PX+PW,yOf(T)); cx.stroke();
+  // axis labels
+  cx.fillStyle='#8d86a0'; cx.font='12px system-ui'; cx.textAlign='right';
+  for(let i=0;i<=8;i++){ const v=max*(1-i/8); cx.fillText(fmt(v/1000)+'K',PX-8,PY+PH*i/8+4); }
+  cx.textAlign='left'; cx.fillStyle='#4cd17a'; cx.fillText('TARGET '+fmt(T),PX+PW-150,yOf(T)-6);
+  // trace line of what you pointed at
+  if(V.trace.length>1){
+    cx.strokeStyle='#e7b84a'; cx.lineWidth=2; cx.beginPath();
+    V.trace.forEach((v,i)=>{ const x=PX+PW*(i/240), y=yOf(v); i?cx.lineTo(x,y):cx.moveTo(x,y); }); cx.stroke();
+  }
+  // crosshair at current pointer value
+  if(V.views!=null){
+    const y=yOf(V.views);
+    cx.strokeStyle=V.hover?'#fff':'#8d86a0'; cx.lineWidth=1; cx.beginPath(); cx.moveTo(PX,y); cx.lineTo(PX+PW,y); cx.stroke();
+    cx.fillStyle='#e7b84a'; cx.fillRect(PX-30,y-4,PW+30,8);
+  }
+  cx.strokeStyle='#3a2a50'; cx.lineWidth=3; cx.strokeRect(PX,PY,PW,PH);
+  // phone panel (live numbers)
+  const inT=V.views!=null&&Math.abs(V.views-T)<=V.tol;
+  const px0=600, pw=300;
+  cx.fillStyle='#120c16'; cx.fillRect(px0,50,pw,440);
+  cx.strokeStyle='#3a2a50'; cx.lineWidth=4; cx.strokeRect(px0,50,pw,440);
+  const v=V.views==null?0:V.views;
+  cx.textAlign='center'; cx.fillStyle='#8d86a0'; cx.font='16px system-ui'; cx.fillText('VIEWS',px0+pw/2,120);
+  cx.fillStyle=inT?'#4cd17a':'#e9e4f2'; cx.font='bold 36px system-ui'; cx.fillText(V.views==null?'—':fmt(v),px0+pw/2,170);
+  cx.fillStyle='#8d86a0'; cx.font='16px system-ui';
+  cx.fillText('Likes '+fmt(v*.12),px0+pw/2,230);
+  cx.fillText('Shares '+fmt(v*.03),px0+pw/2,260);
+  cx.fillText('Subscribers '+fmt(v*.02),px0+pw/2,290);
+  cx.fillText('Target: '+fmt(T)+' ±'+fmt(V.tol),px0+pw/2,350);
+  cx.font='13px system-ui';
+  cx.fillText(V.hover?'Nasa plot ang mouse':'Ituro ang mouse sa plot',px0+pw/2,400);
+  // ghost rising with what you set
+  const p=Math.min(Math.max(v,0)/max,1);
+  const gx=px0+pw/2, gy=H-40-p*200;
+  cx.globalAlpha=.1+p*.6; cx.fillStyle='#cfc8e6';
+  cx.beginPath(); cx.arc(gx,gy-20,50,Math.PI,0); cx.lineTo(gx+50,gy+30); cx.lineTo(gx-50,gy+30); cx.closePath(); cx.fill();
+  cx.globalAlpha=1;
+  // HUD
+  cx.textAlign='left'; cx.fillStyle='#e7b84a'; cx.font='bold 22px system-ui'; cx.fillText('Level '+V.L,20,40);
+  cx.textAlign='right'; cx.fillStyle=V.t<=1?'#ff3050':'#e9e4f2'; cx.fillText('⏱ '+Math.max(0,Math.ceil(V.t))+'s',W-20,40);
+  cx.fillStyle='#2a2340'; cx.fillRect(20,52,W-40,6); cx.fillStyle='#c81d3a'; cx.fillRect(20,52,(W-40)*Math.max(0,V.t)/3,6);
+  cx.textAlign='left'; cx.fillStyle='#8d86a0'; cx.font='14px system-ui';
+  cx.fillText('Ituro ang mouse sa plot. Ang puwesto ng mouse ang views. Sakto sa green band pagdating ng zero.',20,520);
+  cx.restore();
+}
+
+/* ---------- TITLE + LOOP ---------- */
+function titleDraw(){
+  cx.fillStyle='#06060b'; cx.fillRect(0,0,W,H);
+  cx.textAlign='center'; cx.fillStyle='#e7b84a'; cx.font='bold 34px system-ui';
+  cx.fillText('Pumili ng laro sa itaas',W/2,H/2-10);
+  cx.fillStyle='#8d86a0'; cx.font='18px system-ui';
+  cx.fillText('Ang multo ay naghihintay sa tren.',W/2,H/2+30);
+}
+function frame(t){
+  const dt=Math.min(.05,(t-last)/1000||0); last=t;
+  if(mode==='diner'&&D.run) dinerUpdate(dt);
+  if(mode==='viral'&&V.run) viralUpdate(dt);
+  if(mode==='diner') dinerDraw(); else if(mode==='viral') viralDraw(); else titleDraw();
+  requestAnimationFrame(frame);
+}
+showHof();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
